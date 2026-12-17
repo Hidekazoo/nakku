@@ -1,24 +1,29 @@
 use gpui_kit::{
-    base::input::{Diagnostic, DiagnosticSeverity, EditorState, InputEvent, Position},
+    base::{
+        Disableable,
+        input::{Diagnostic, DiagnosticSeverity, EditorState, InputEvent, Position},
+    },
     component::{
-        ActiveTheme, Theme, ThemeMode,
+        ActiveTheme, Theme, ThemeMode, WindowExt,
         button::{Button, ButtonVariants},
         input::Editor,
         label::Label,
+        notification::Notification,
     },
     prelude::FluentBuilder,
     *,
 };
-use nakku_mock::server;
+use nakku_mock::{server, store::MockStore};
 
 struct Nakku {
+    store: MockStore,
     editor: Entity<EditorState>,
     error: Option<SharedString>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl Nakku {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(store: MockStore, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let editor = cx.new(|cx| {
             EditorState::new(window, cx)
                 .language("json")
@@ -42,6 +47,7 @@ impl Nakku {
             });
 
         Self {
+            store,
             editor,
             error,
             _subscriptions: vec![subscription],
@@ -86,16 +92,25 @@ impl Render for Nakku {
             .p_4()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(Label::new("Hello, World!"))
+            .child(Label::new("http://127.0.0.1:8080"))
             .child(
                 div()
                     .flex()
                     .gap_2()
                     .child(
-                        Button::new("hello")
+                        Button::new("registerJson")
                             .primary()
-                            .label("Click me")
-                            .on_click(|_, _, _| println!("Clicked!")),
+                            .label("Register")
+                            .disabled(self.error.is_some())
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                if this.error.is_none() {
+                                    let body = this.editor.read(cx).value();
+                                    this.store.set(body.to_string());
+                                    println!("Registered");
+                                    window
+                                        .push_notification(Notification::success("Registered"), cx);
+                                }
+                            })),
                     )
                     .child(
                         Button::new("toggle-theme")
@@ -127,11 +142,12 @@ impl Render for Nakku {
 fn main() {
     application().with_assets(assets::Assets).run(|cx| {
         init(cx);
-        server::spawn(([127, 0, 0, 1], 8080).into());
+        let store = MockStore::new(r#"{"status":"ok"}"#);
+        server::spawn(([127, 0, 0, 1], 8080).into(), store.clone());
         Theme::change(ThemeMode::Dark, None, cx);
 
         open_window(WindowOptions::default(), cx, |window, cx| {
-            cx.new(|cx| Nakku::new(window, cx))
+            cx.new(|cx| Nakku::new(store, window, cx))
         })
         .detach_and_log_err(cx);
     });

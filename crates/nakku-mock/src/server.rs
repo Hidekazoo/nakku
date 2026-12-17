@@ -9,38 +9,45 @@ use hyper::{
 use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
 
-pub fn spawn(addr: SocketAddr) {
+use crate::store::MockStore;
+
+pub fn spawn(addr: SocketAddr, store: MockStore) {
     std::thread::spawn(move || {
         let rt = tokio::runtime::Runtime::new().expect("failed to create runtime");
-        if let Err(err) = rt.block_on(run(addr)) {
+        if let Err(err) = rt.block_on(run(addr, store)) {
             eprintln!("server error: {err}")
         }
     });
 }
 
-async fn run(addr: SocketAddr) -> anyhow::Result<()> {
+async fn run(addr: SocketAddr, store: MockStore) -> anyhow::Result<()> {
     let listener = TcpListener::bind(addr).await?;
     println!("Listening on http://{addr}");
 
     loop {
         let (stream, _) = listener.accept().await?;
         let io = TokioIo::new(stream);
+        let store = store.clone();
 
         tokio::spawn(async move {
-            if let Err(err) = http1::Builder::new()
-                .serve_connection(io, service_fn(handle))
-                .await
-            {
+            let service = service_fn(move |req| {
+                let store = store.clone();
+                handle(req, store)
+            });
+            if let Err(err) = http1::Builder::new().serve_connection(io, service).await {
                 eprintln!("connection error: {err}")
             }
         });
     }
 }
 
-async fn handle(req: Request<Incoming>) -> Result<Response<Full<Bytes>>, Infallible> {
+async fn handle(
+    req: Request<Incoming>,
+    store: MockStore,
+) -> Result<Response<Full<Bytes>>, Infallible> {
     println!("{} {}", req.method(), req.uri());
 
-    let body = r#"{"status":"ok"}"#;
+    let body = store.get();
 
     let response = Response::builder()
         .status(StatusCode::OK)
