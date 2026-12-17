@@ -3,10 +3,18 @@ name = "nakku"
 version = "0.1.0"
 edition = "2024"
 
-[dependencies]
+[workspace]
+members = [".", "crates/nakku-mock"]
+
+[workspace.dependencies]
 anyhow = "1.0.103"
-crossterm = "0.29.0"
-ratatui = "0.30.2"
+
+[dependencies]
+nakku-mock = { path = "crates/nakku-mock"}
+
+anyhow.workspace = true
+gpui-kit = { version = "1.0.0", features = ["tree-sitter"] }
+serde_json = "1"
 
 [profile.release]
 codegen-units = 1
