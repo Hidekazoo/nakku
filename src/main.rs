@@ -1,22 +1,27 @@
 use gpui_kit::{
     base::{
         Disableable,
-        input::{Diagnostic, DiagnosticSeverity, EditorState, InputEvent, Position},
+        input::{Diagnostic, DiagnosticSeverity, EditorState, InputEvent, InputState, Position},
     },
     component::{
         ActiveTheme, Theme, ThemeMode, WindowExt,
         button::{Button, ButtonVariants},
-        input::Editor,
+        input::{Editor, Input},
         label::Label,
         notification::Notification,
     },
     prelude::FluentBuilder,
     *,
 };
-use nakku_mock::{server, store::MockStore};
+use nakku_mock::{
+    server,
+    store::{MockRoute, MockStore},
+};
 
 struct Nakku {
     store: MockStore,
+    method_input: Entity<InputState>,
+    path_input: Entity<InputState>,
     editor: Entity<EditorState>,
     error: Option<SharedString>,
     _subscriptions: Vec<Subscription>,
@@ -46,8 +51,12 @@ impl Nakku {
                 }
             });
 
+        let method_input = cx.new(|cx| InputState::new(window, cx).default_value("GET"));
+        let path_input = cx.new(|cx| InputState::new(window, cx).default_value("/sample"));
         Self {
             store,
+            method_input,
+            path_input,
             editor,
             error,
             _subscriptions: vec![subscription],
@@ -104,9 +113,17 @@ impl Render for Nakku {
                             .disabled(self.error.is_some())
                             .on_click(cx.listener(|this, _, window, cx| {
                                 if this.error.is_none() {
-                                    let body = this.editor.read(cx).value();
-                                    this.store.set(body.to_string());
-                                    println!("Registered");
+                                    let method =
+                                        this.method_input.read(cx).value().trim().to_string();
+                                    let path = this.path_input.read(cx).value().trim().to_string();
+                                    let body = this.editor.read(cx).value().to_string();
+                                    this.store.upsert(MockRoute {
+                                        method,
+                                        path,
+                                        status: 200,
+                                        body,
+                                    });
+                                    cx.notify();
                                     window
                                         .push_notification(Notification::success("Registered"), cx);
                                 }
@@ -126,6 +143,14 @@ impl Render for Nakku {
                     ),
             )
             .child(
+                div()
+                    .flex()
+                    .w_full()
+                    .gap_2()
+                    .child(Input::new(&self.method_input).w(px(100.)))
+                    .child(Input::new(&self.path_input).flex_1()),
+            )
+            .child(
                 Editor::new(&self.editor)
                     .w_full()
                     .h(px(320.))
@@ -136,13 +161,60 @@ impl Render for Nakku {
             .when_some(self.error.clone(), |this, err| {
                 this.child(Label::new(err).text_color(cx.theme().danger))
             })
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .gap_1()
+                    .children(self.store.list().into_iter().enumerate().map(|(ix, route)| {
+                        let label = format!("{} {}", route.method, route.path);
+                        let route_for_load = route.clone();
+                        let route_for_del = route;
+
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                Button::new(("route", ix))
+                                    .ghost()
+                                    .flex_1()
+                                    .label(label)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        let r = &route_for_load;
+                                        this.method_input.update(cx, |s, cx| {
+                                            s.set_value(r.method.clone(), window, cx)
+                                        });
+                                        this.path_input.update(cx, |s, cx| {
+                                            s.set_value(r.path.clone(), window, cx)
+                                        });
+                                        this.editor.update(cx, |s, cx| {
+                                            s.set_value(r.body.clone(), window, cx)
+                                        });
+                                        this.error = validate_json(&this.editor, cx);
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new(("delete", ix))
+                                    .danger()
+                                    .label("Delete")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.store
+                                            .remove(&route_for_del.method, &route_for_del.path);
+                                        cx.notify();
+                                    })),
+                            )
+                    })),
+            )
     }
 }
 
 fn main() {
     application().with_assets(assets::Assets).run(|cx| {
         init(cx);
-        let store = MockStore::new(r#"{"status":"ok"}"#);
+        let store = MockStore::new();
         server::spawn(([127, 0, 0, 1], 8080).into(), store.clone());
         Theme::change(ThemeMode::Dark, None, cx);
 

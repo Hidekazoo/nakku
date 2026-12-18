@@ -45,12 +45,23 @@ async fn handle(
     req: Request<Incoming>,
     store: MockStore,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
-    println!("{} {}", req.method(), req.uri());
+    let method = req.method().as_str();
+    let path = req.uri().path();
+    println!("{method} {path}");
 
-    let body = store.get();
+    let (status, body) = match store.find(method, path) {
+        Some(route) => (
+            StatusCode::from_u16(route.status).unwrap_or(StatusCode::OK),
+            route.body,
+        ),
+        None => (
+            StatusCode::NOT_FOUND,
+            format!(r#"{{"error":"no mock registered for {method} {path}"}}"#),
+        ),
+    };
 
     let response = Response::builder()
-        .status(StatusCode::OK)
+        .status(status)
         .header(CONTENT_TYPE, "application/json")
         .body(Full::new(Bytes::from(body)))
         .expect("valid response");
